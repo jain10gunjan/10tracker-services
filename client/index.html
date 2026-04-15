@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>10Tracker — MCQ Extractor</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body { background: #f8f7f4; }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <p style="padding: 1.25rem; font-family: system-ui, sans-serif; color: #374151; max-width: 32rem">
+        Loading app... Use the exact URL from the terminal (usually <strong>http://localhost:5173</strong>).
+        Port 3000 is API-only (no UI).
+      </p>
+    </div>
+    <script>
+      (function () {
+        function show(msg, stack) {
+          var el = document.getElementById("root");
+          if (!el || !msg) return;
+          el.innerHTML =
+            '<div style="padding:1.25rem;font-family:system-ui,monospace;max-width:42rem;color:#991b1b">' +
+            '<h1 style="font-size:1rem;font-weight:700;margin:0 0 .5rem">App failed to load</h1>' +
+            '<pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-size:13px">' +
+            String(msg).replace(/</g, "&lt;") +
+            (stack ? "\n\n" + String(stack).replace(/</g, "&lt;") : "") +
+            "</pre>" +
+            '<p style="margin:1rem 0 0;font-size:13px;color:#444">Check DevTools (F12) &gt; Console.</p>' +
+            "</div>";
+        }
+        window.addEventListener("error", function (ev) {
+          show(ev.message, ev.error && ev.error.stack);
+        });
+        window.addEventListener("unhandledrejection", function (ev) {
+          var r = ev.reason;
+          show(r && r.message ? r.message : String(r), r && r.stack);
+        });
+      })();
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

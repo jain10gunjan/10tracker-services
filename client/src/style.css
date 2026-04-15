@@ -1,0 +1,38 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+  line-height: 1.5;
+  color: #1a1a1a;
+  background: #f6f7f9;
+}
+
+.wrap {
+  max-width: 40rem;
+  margin: 3rem auto;
+  padding: 0 1.25rem;
+}
+
+h1 {
+  font-size: 1.5rem;
+  font-weight: 600;
+  margin: 0 0 0.5rem;
+}
+
+.muted {
+  margin: 0;
+  color: #5c5c5c;
+  font-size: 0.95rem;
+}
+
+code {
+  font-size: 0.9em;
+  padding: 0.15em 0.35em;
+  background: #e8eaef;
+  border-radius: 4px;
+}
