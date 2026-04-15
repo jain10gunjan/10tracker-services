@@ -2,8 +2,10 @@
   "name": "pdf-mcq-extractor",
   "version": "1.0.0",
   "description": "Extract MCQs from PDF files and return clean JSON via REST API with React UI",
+  "type": "module",
   "main": "src/server.js",
   "scripts": {
+    "start": "node src/server.js",
     "server": "node src/server.js",
     "server:dev": "nodemon src/server.js",
     "ui": "vite",
