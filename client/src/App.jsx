@@ -1,433 +1,917 @@
-import { useState, useRef, useCallback, useEffect } from "react";
+/**
+ * MCQ Extractor v6 — App.jsx
+ * Full rewrite: card view, drawer editor, MathJax, react-hot-toast
+ */
 
-const css = `
-  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;1,400&family=Bricolage+Grotesque:wght@400;600;700;800&display=swap');
-  *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
-  :root {
-    --bg:         #070810;
-    --surface:    #0c0d18;
-    --raised:     #10111e;
-    --border:     #191b2e;
-    --border-hi:  #252840;
-    --accent:     #5b8dff;
-    --accent-dim: #172050;
-    --accent-g:   rgba(91,141,255,.10);
-    --green:      #27c98f;
-    --green-bg:   rgba(39,201,143,.07);
-    --amber:      #f0a030;
-    --amber-bg:   rgba(240,160,48,.07);
-    --red:        #ff5566;
-    --purple:     #a07aff;
-    --cyan:       #22d4e8;
-    --text:       #d8ddf2;
-    --mid:        #7880a8;
-    --dim:        #3e4260;
-    --mono:       'IBM Plex Mono', monospace;
-    --sans:       'Bricolage Grotesque', sans-serif;
-  }
-  html,body,#root{height:100%;background:var(--bg);color:var(--text);font-family:var(--sans);}
-  ::-webkit-scrollbar{width:3px}::-webkit-scrollbar-thumb{background:var(--border-hi);border-radius:2px}
-  @keyframes spin   {to{transform:rotate(360deg)}}
-  @keyframes fadeUp {from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
-  @keyframes blink  {0%,100%{opacity:.5}50%{opacity:1}}
-  details>summary{list-style:none}details>summary::-webkit-details-marker{display:none}
-`;
+import { useState, useRef, useCallback, useEffect, useLayoutEffect } from "react";
+import toast, { Toaster } from "react-hot-toast";
 
-const BASE = "http://localhost:3001";
-
-const COLORS = {
-  accent:["rgba(91,141,255,.12)","#172050","#5b8dff"],
-  green: ["rgba(39,201,143,.10)","rgba(39,201,143,.25)","#27c98f"],
-  amber: ["rgba(240,160,48,.10)","rgba(240,160,48,.25)","#f0a030"],
-  red:   ["rgba(255,85,102,.10)","rgba(255,85,102,.25)","#ff5566"],
-  purple:["rgba(160,122,255,.10)","rgba(160,122,255,.25)","#a07aff"],
-  cyan:  ["rgba(34,212,232,.10)","rgba(34,212,232,.25)","#22d4e8"],
-  dim:   ["rgba(255,255,255,.04)","var(--border)","var(--mid)"],
-};
-const Tag = ({ label, color="dim", sm }) => {
-  const [bg,bd,tx]=COLORS[color]||COLORS.dim;
-  return <span style={{display:"inline-flex",alignItems:"center",padding:sm?"1px 5px":"2px 7px",borderRadius:3,fontSize:sm?9:10,fontFamily:"var(--mono)",letterSpacing:".05em",fontWeight:500,background:bg,border:`1px solid ${bd}`,color:tx,whiteSpace:"nowrap"}}>{label}</span>;
-};
-const Spin=()=><div style={{width:13,height:13,borderRadius:"50%",flexShrink:0,border:"2px solid var(--accent-dim)",borderTopColor:"var(--accent)",animation:"spin .55s linear infinite"}}/>;
-
-const subC=s=>({Physics:"cyan",Chemistry:"amber",Maths:"green",Biology:"purple",History:"accent",Polity:"accent",Economy:"amber",GS:"dim",Other:"dim"}[s]||"dim");
-const typC=t=>({simple:"dim",assertion_reason:"accent",match_list:"amber",statement_based:"green",chronological:"purple",numerical:"cyan"}[t]||"dim");
-
-function ImgContent({content}){
-  if(!content)return null;
-  const items=Array.isArray(content)?content:[content];
-  return(
-    <div style={{display:"flex",flexDirection:"column",gap:8,marginTop:8}}>
-      {items.map((item,i)=>{
-        if(!item)return null;
-        if(typeof item==="string"&&item.trim().startsWith("<svg"))
-          return <div key={i} style={{border:"1px solid var(--border-hi)",borderRadius:8,background:"#fff",padding:8,display:"inline-flex",maxWidth:220}}><div dangerouslySetInnerHTML={{__html:item}}/></div>;
-        if(typeof item==="string"&&item.startsWith("{{IMAGE:"))
-          return <div key={i} style={{border:"1px dashed var(--border-hi)",borderRadius:8,padding:"10px 14px",background:"var(--raised)",display:"flex",gap:10,alignItems:"flex-start"}}>
-            <span style={{fontSize:18,flexShrink:0}}>🖼</span>
-            <div>
-              <div style={{fontSize:9,fontFamily:"var(--mono)",color:"var(--dim)",letterSpacing:".06em",marginBottom:4}}>IMAGE PLACEHOLDER</div>
-              <div style={{fontSize:12,color:"var(--mid)",lineHeight:1.6,fontStyle:"italic"}}>{item.replace(/^\{\{IMAGE:\s*/,"").replace(/\}\}$/,"").trim()}</div>
-            </div>
-          </div>;
-        return null;
-      })}
-    </div>
-  );
+/* ─── MathJax CDN loader ─────────────────────────────────────────────────── */
+function useMathJax() {
+  useEffect(() => {
+    if (window.MathJax) return;
+    window.MathJax = {
+      tex: { inlineMath: [["\\(", "\\)"], ["$", "$"]], displayMath: [["\\[", "\\]"], ["$$", "$$"]] },
+      svg: { fontCache: "global" },
+      startup: { typeset: false },
+    };
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js";
+    s.async = true;
+    document.head.appendChild(s);
+  }, []);
 }
 
-function QText({text,style}){
-  if(!text?.includes("[IMAGE]"))return <span style={style}>{text}</span>;
-  return <span style={style}>{text.split("[IMAGE]").map((p,i,a)=><span key={i}>{p}{i<a.length-1&&<span style={{display:"inline-flex",alignItems:"center",gap:3,padding:"1px 5px",borderRadius:4,margin:"0 3px",background:"var(--amber-bg)",border:"1px solid rgba(240,160,48,.3)",color:"var(--amber)",fontSize:10,fontFamily:"var(--mono)",verticalAlign:"middle"}}>🖼 fig</span>}</span>)}</span>;
+function typesetMath() {
+  if (window.MathJax?.typesetPromise) window.MathJax.typesetPromise().catch(() => {});
 }
 
-// ── Output path pill ──────────────────────────────────────────────────────────
-function OutputBanner({ outputPath, downloadUrl, outputId, totalMCQs }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <div style={{
-      margin:"0 18px 10px", padding:"12px 13px", borderRadius:8,
-      background:"rgba(39,201,143,.06)", border:"1px solid rgba(39,201,143,.25)",
-      animation:"fadeUp .3s ease",
-    }}>
-      <div style={{fontSize:9,fontFamily:"var(--mono)",color:"var(--green)",letterSpacing:".08em",marginBottom:8}}>
-        ✓ JSON SAVED TO DISK
-      </div>
-      {/* Server path */}
-      <div style={{
-        fontFamily:"var(--mono)", fontSize:10, color:"var(--mid)",
-        background:"var(--raised)", border:"1px solid var(--border)",
-        borderRadius:6, padding:"6px 9px", marginBottom:8,
-        wordBreak:"break-all", lineHeight:1.6,
-      }}>
-        📁 {outputPath || `./output/${outputId}.json`}
-      </div>
-      {/* Actions */}
-      <div style={{display:"flex",gap:6}}>
-        <a href={`${BASE}${downloadUrl}`} download style={{
-          display:"inline-flex", alignItems:"center", gap:5,
-          padding:"6px 12px", borderRadius:6, textDecoration:"none",
-          background:"var(--green)", color:"#000",
-          fontFamily:"var(--mono)", fontSize:11, fontWeight:600,
-        }}>
-          ↓ Download JSON ({totalMCQs} MCQs)
-        </a>
-        <button onClick={()=>{navigator.clipboard.writeText(`${BASE}${downloadUrl}`);setCopied(true);setTimeout(()=>setCopied(false),2000);}} style={{
-          padding:"6px 10px", borderRadius:6, border:"1px solid var(--border-hi)",
-          background:"transparent", color:"var(--mid)", fontSize:10,
-          fontFamily:"var(--mono)", cursor:"pointer",
-        }}>{copied?"✓ copied":"copy link"}</button>
-      </div>
-    </div>
-  );
-}
+/* ─── Constants ──────────────────────────────────────────────────────────── */
+/** In dev, Vite proxies /api → localhost:3001. In production, set same origin or VITE_API_BASE. */
+const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
-// ── Saved outputs panel ───────────────────────────────────────────────────────
-function SavedOutputs() {
-  const [files, setFiles] = useState([]);
-  const [open,  setOpen]  = useState(false);
-
-  const load = async () => {
-    try {
-      const r = await fetch(`${BASE}/api/outputs`);
-      const d = await r.json();
-      setFiles(d.files || []);
-    } catch { }
+/* ─── MCQ / SSE helpers ──────────────────────────────────────────────────── */
+function normalizeMcq(q, i = 0) {
+  if (!q || typeof q !== "object") return null;
+  const pick = (...keys) => {
+    for (const k of keys) if (q[k] != null && String(q[k]).trim() !== "") return String(q[k]);
+    return "";
   };
+  const opts = q.options && typeof q.options === "object" ? q.options : null;
+  const opt = (letter) => {
+    const lo = letter.toLowerCase();
+    if (opts?.[letter] != null && String(opts[letter]).trim()) return String(opts[letter]);
+    if (opts?.[lo] != null && String(opts[lo]).trim()) return String(opts[lo]);
+    return "";
+  };
+  return {
+    ...q,
+    _id: pick("_id", "id") || `MCQ_${String(i + 1).padStart(3, "0")}`,
+    question: pick("question", "question_text", "stem"),
+    original_question: pick("original_question", "originalQuestion", "extracted_question", "source_question"),
+    options_A: pick("options_A", "optionA", "option_a") || opt("A"),
+    options_B: pick("options_B", "optionB", "option_b") || opt("B"),
+    options_C: pick("options_C", "optionC", "option_c") || opt("C"),
+    options_D: pick("options_D", "optionD", "option_d") || opt("D"),
+    correct_option: (pick("correct_option", "correctOption", "answer") || "A").toUpperCase().charAt(0),
+  };
+}
 
-  useEffect(() => { load(); }, []);
+function normalizeMcqList(list) {
+  if (!Array.isArray(list)) return [];
+  return list.map((q, i) => normalizeMcq(q, i)).filter(Boolean);
+}
 
-  if (!open) return (
-    <button onClick={() => { setOpen(true); load(); }} style={{
-      margin:"0 18px 18px", padding:"8px 12px", borderRadius:7, width:"calc(100% - 36px)",
-      border:"1px solid var(--border-hi)", background:"transparent",
-      color:"var(--mid)", fontFamily:"var(--mono)", fontSize:10, cursor:"pointer",
-    }}>
-      📂 Previously saved outputs ({files.length})
+function mergeMcqLists(existing, incoming) {
+  const map = new Map();
+  for (const q of existing) map.set(q._id, q);
+  for (const raw of incoming) {
+    const n = normalizeMcq(raw, map.size);
+    if (n) map.set(n._id, n);
+  }
+  return [...map.values()];
+}
+
+function stripHtml(text) {
+  return (text || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function parseExtractPayload(data) {
+  if (!data) return { mcqs: [], meta: null };
+  if (Array.isArray(data)) return { mcqs: normalizeMcqList(data), meta: null };
+  const raw =
+    data.mcqs ?? data.data ?? data.questions ?? data.items ?? [];
+  const mcqs = normalizeMcqList(Array.isArray(raw) ? raw : []);
+  const meta = data.meta ?? (mcqs.length ? { ...data, mcqs: undefined } : null);
+  return { mcqs, meta };
+}
+
+function processSseEvent(raw, onEvent) {
+  if (!raw.trim()) return;
+  const lines = raw.split("\n");
+  const eventLine = lines.find(l => l.startsWith("event:"));
+  if (!eventLine) return;
+  const event = eventLine.slice(6).trim();
+  const jsonStr = lines
+    .filter(l => l.startsWith("data:"))
+    .map(l => l.replace(/^data:\s?/, ""))
+    .join("");
+  if (!jsonStr) return;
+  try {
+    onEvent(event, JSON.parse(jsonStr));
+  } catch (err) {
+    console.warn("SSE JSON parse failed:", err.message);
+  }
+}
+
+function drainSseBuffer(buf, onEvent) {
+  const parts = buf.split("\n\n");
+  const tail = parts.pop() ?? "";
+  for (const raw of parts) processSseEvent(raw, onEvent);
+  return tail;
+}
+
+/* ─── Tiny components ────────────────────────────────────────────────────── */
+const Spinner = ({ size = 14 }) => (
+  <div className="spinner" style={{ width: size, height: size }} />
+);
+
+function Chip({ label, active }) {
+  return <span className={active ? "chip chip-active" : "chip"}>{label}</span>;
+}
+
+function IconBtn({ label, onClick, danger }) {
+  return (
+    <button type="button" onClick={onClick} title={label} className={danger ? "btn-ghost-danger" : "btn-ghost"}>
+      {label}
     </button>
   );
+}
 
+/* ─── MathJax-aware HTML renderer ───────────────────────────────────────── */
+function HtmlRender({ html, className, style }) {
+  const ref = useRef();
+  useLayoutEffect(() => {
+    if (ref.current) typesetMath();
+  }, [html]);
+  return <div ref={ref} className={className} style={style} dangerouslySetInnerHTML={{ __html: html || "" }} />;
+}
+
+/* ─── Question text (handles [IMAGE] markers) ────────────────────────────── */
+function QText({ text, style }) {
+  if (!text) return null;
+  const hasHtml = /<[a-z][\s\S]*>/i.test(text);
+  if (hasHtml && !text.includes("[IMAGE]") && !text.includes("[This question contains")) {
+    return <span style={style} dangerouslySetInnerHTML={{ __html: text }} />;
+  }
+  if (!text.includes("[IMAGE]") && !text.includes("[This question contains")) {
+    return <span style={style}>{text}</span>;
+  }
+  // Split on image markers and render them visually
+  const parts = text.split(/(\[This question contains[^\]]+\])/g);
   return (
-    <div style={{margin:"0 18px 18px",border:"1px solid var(--border)",borderRadius:8,overflow:"hidden"}}>
-      <div style={{
-        padding:"8px 12px", background:"var(--raised)",
-        display:"flex",justifyContent:"space-between",alignItems:"center",
-        borderBottom:"1px solid var(--border)",
-      }}>
-        <span style={{fontSize:10,fontFamily:"var(--mono)",color:"var(--mid)"}}>SAVED OUTPUTS ({files.length})</span>
-        <div style={{display:"flex",gap:6}}>
-          <button onClick={load} style={{background:"none",border:"none",color:"var(--accent)",fontSize:10,fontFamily:"var(--mono)",cursor:"pointer"}}>↻ refresh</button>
-          <button onClick={()=>setOpen(false)} style={{background:"none",border:"none",color:"var(--dim)",fontSize:12,cursor:"pointer"}}>✕</button>
-        </div>
-      </div>
-      <div style={{maxHeight:200,overflowY:"auto"}}>
-        {files.length === 0 ? (
-          <div style={{padding:"12px",fontSize:10,fontFamily:"var(--mono)",color:"var(--dim)",textAlign:"center"}}>No saved outputs yet</div>
-        ) : files.map(f => (
-          <div key={f.id} style={{
-            padding:"8px 12px", borderBottom:"1px solid var(--border)",
-            display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,
-          }}>
-            <div style={{flex:1,minWidth:0}}>
-              <div style={{fontSize:10,color:"var(--text)",fontFamily:"var(--mono)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
-                {f.source_pdf||f.filename}
-              </div>
-              <div style={{fontSize:9,color:"var(--dim)",fontFamily:"var(--mono)",marginTop:1}}>
-                {f.total_mcqs} MCQs · {f.size_kb}KB · {f.extracted_at ? new Date(f.extracted_at).toLocaleDateString() : ""}
-              </div>
-            </div>
-            <a href={`${BASE}${f.downloadUrl}`} download style={{
-              padding:"3px 8px",borderRadius:5,textDecoration:"none",
-              background:"var(--accent-g)",border:"1px solid var(--accent-dim)",
-              color:"var(--accent)",fontSize:9,fontFamily:"var(--mono)",flexShrink:0,
-            }}>↓</a>
-          </div>
-        ))}
-      </div>
-    </div>
+    <span style={style}>
+      {parts.map((p, i) =>
+        p.startsWith("[This question contains") ? (
+          <span key={i} className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] text-warn bg-warn/10 border border-warn/20 align-middle mx-1">
+            Image · {p.replace(/^\[/, "").replace(/\]$/, "")}
+          </span>
+        ) : <span key={i}>{p}</span>
+      )}
+    </span>
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Main App
-// ─────────────────────────────────────────────────────────────────────────────
-export default function App() {
-  const [file,    setFile]    = useState(null);
-  const [drag,    setDrag]    = useState(false);
-  const [logs,    setLogs]    = useState([]);
-  const [mcqs,    setMcqs]    = useState([]);
-  const [meta,    setMeta]    = useState(null);   // full done payload
-  const [err,     setErr]     = useState(null);
+/* ─── Upload + Extract panel ─────────────────────────────────────────────── */
+function ExtractPanel({ onDone, onChunk, onStart, onFinish }) {
+  const [file, setFile]       = useState(null);
+  const [drag, setDrag]       = useState(false);
+  const [logs, setLogs]       = useState([]);
   const [running, setRunning] = useState(false);
-  const [selIdx,  setSelIdx]  = useState(null);
-  const [filter,  setFilter]  = useState("ALL");
+  const [settings, setSettings] = useState({
+    id_prefix: "MCQ", start_number: 1,
+    subject: "General Studies", chapter: "",
+    category: "PYQ", default_topic: "general",
+  });
   const inputRef = useRef();
+  const logsRef  = useRef();
 
-  const reset = f => { setFile(f);setLogs([]);setMcqs([]);setMeta(null);setErr(null);setSelIdx(null);setFilter("ALL"); };
+  useEffect(() => { if (logsRef.current) logsRef.current.scrollTop = logsRef.current.scrollHeight; }, [logs]);
 
   const onDrop = useCallback(e => {
     e.preventDefault(); setDrag(false);
     const f = e.dataTransfer.files[0];
-    if(f?.type==="application/pdf") reset(f);
-  },[]);
+    if (f?.type === "application/pdf") { setFile(f); setLogs([]); }
+  }, []);
 
   const extract = async () => {
-    if(!file||running) return;
-    setRunning(true);setLogs([]);setMcqs([]);setMeta(null);setErr(null);setSelIdx(null);setFilter("ALL");
-    const form=new FormData(); form.append("pdf",file);
-    try {
-      const r=await fetch(`${BASE}/api/extract`,{method:"POST",body:form});
-      const reader=r.body.getReader(); const dec=new TextDecoder(); let buf="";
-      while(true){
-        const{done,value}=await reader.read(); if(done) break;
-        buf+=dec.decode(value,{stream:true});
-        const evts=buf.split("\n\n"); buf=evts.pop()||"";
-        for(const raw of evts){
-          if(!raw.trim()) continue;
-          const eL=raw.split("\n").find(l=>l.startsWith("event:"));
-          const dL=raw.split("\n").find(l=>l.startsWith("data:"));
-          if(!eL||!dL) continue;
-          const event=eL.replace("event:","").trim();
-          const data=JSON.parse(dL.replace("data:","").trim());
-          if(event==="status") setLogs(p=>[...p,data.message]);
-          if(event==="error")  { setErr(data.message); setRunning(false); }
-          if(event==="done")   { setMcqs(data.mcqs); setMeta(data); setRunning(false); setLogs(p=>[...p,`✓ Saved → ${data.outputPath||data.outputId+".json"}`]); }
+    if (!file || running) return;
+    setRunning(true); setLogs([]);
+    onStart?.();
+    const form = new FormData();
+    form.append("pdf", file);
+    Object.entries(settings).forEach(([k, v]) => form.append(k, String(v)));
+
+    const tid = toast.loading("Extracting MCQs…");
+    let finished = false;
+    let downloadRef = null;
+
+    const handleEvent = (event, data) => {
+      if (event === "status") {
+        setLogs(p => [...p, { msg: data.message, ok: data.message.startsWith("✓") }]);
+      } else if (event === "chunk") {
+        const { mcqs: chunk } = parseExtractPayload(data);
+        if (chunk.length) onChunk?.(chunk, data.total_so_far);
+      } else if (event === "error") {
+        toast.error(data.message, { id: tid });
+        setRunning(false);
+        throw new Error(data.message);
+      } else if (event === "done") {
+        const { mcqs } = parseExtractPayload(data);
+        finished = true;
+        setRunning(false);
+        if (mcqs.length > 0) {
+          toast.success(`${data.total_mcqs ?? mcqs.length} MCQs extracted!`, { id: tid });
+          onDone({ ...data, mcqs });
+        } else if (data.total_mcqs > 0) {
+          toast.success(`${data.total_mcqs} MCQs extracted!`, { id: tid });
+          onDone(data);
+        } else if (data.downloadUrl || data.outputId) {
+          downloadRef = data;
+        } else {
+          toast.error("Extraction finished but no MCQs were returned.", { id: tid });
         }
       }
-    } catch(e){ setErr(e.message); setRunning(false); }
+    };
+
+    try {
+      const r = await fetch(`${API_BASE}/api/extract`, { method: "POST", body: form });
+      if (!r.ok) throw new Error(`Server error (${r.status})`);
+      if (!r.body) throw new Error("No response stream from server");
+
+      const reader = r.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: true });
+        buf = drainSseBuffer(buf, handleEvent);
+        if (done) break;
+      }
+
+      // Final chunk may lack trailing blank line
+      if (buf.trim()) processSseEvent(buf, handleEvent);
+
+      if (!finished && downloadRef) {
+        const url = downloadRef.downloadUrl || `/api/download/${downloadRef.outputId}`;
+        const dl = await fetch(`${API_BASE}${url}`);
+        if (!dl.ok) throw new Error(`Failed to load results (${dl.status})`);
+        const doc = await dl.json();
+        const { mcqs, meta } = parseExtractPayload(doc);
+        if (!mcqs.length) throw new Error("Downloaded file contains no MCQs");
+        finished = true;
+        toast.success(`${mcqs.length} MCQs extracted!`, { id: tid });
+        setRunning(false);
+        onDone({ ...(meta || downloadRef), mcqs });
+      }
+
+      if (!finished) {
+        toast.error("Stream ended before results were received. Check server logs.", { id: tid });
+        setRunning(false);
+      }
+    } catch (e) {
+      if (e.message !== "Abort") {
+        toast.error(e.message, { id: tid });
+      }
+      setRunning(false);
+    } finally {
+      onFinish?.();
+    }
   };
 
-  const subjects = meta ? Object.keys(meta.by_subject||{}) : [];
-  const filtered = filter==="ALL" ? mcqs : mcqs.filter(q=>q.subject===filter);
-  const sel = selIdx!==null ? mcqs[selIdx] : null;
+  return (
+    <div className="w-full max-w-md mx-auto px-5 py-6">
+      <div
+        onDragOver={e => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={onDrop}
+        onClick={() => !running && inputRef.current.click()}
+        className={`dropzone mb-5 ${running ? "opacity-50 cursor-not-allowed" : ""} ${
+          drag ? "dropzone-active" : file ? "dropzone-ready" : ""
+        }`}
+      >
+        <input ref={inputRef} type="file" accept=".pdf" hidden onChange={e => e.target.files[0] && (setFile(e.target.files[0]), setLogs([]))} />
+        {file ? (
+          <>
+            <p className="text-sm font-semibold text-fg mb-1">{file.name}</p>
+            <p className="text-xs text-subtle">{(file.size / 1024).toFixed(0)} KB</p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-medium text-fg mb-1">Drop your PDF</p>
+            <p className="text-xs text-subtle">or click to browse · 50 MB max</p>
+          </>
+        )}
+      </div>
+
+      <details className="panel mb-5 group">
+        <summary className="px-4 py-3 cursor-pointer flex justify-between items-center text-xs text-muted list-none">
+          <span className="font-medium">Settings</span>
+          <span className="text-subtle">{settings.category} · {settings.subject}</span>
+        </summary>
+        <div className="px-4 pb-4 pt-1 grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-[var(--color-border)]">
+          {[
+            { key: "subject", label: "Subject", placeholder: "General Studies" },
+            { key: "chapter", label: "Chapter", placeholder: "Modern India" },
+            { key: "category", label: "Category", placeholder: "PYQ or Non-PYQ" },
+            { key: "default_topic", label: "Default topic", placeholder: "modern-india" },
+            { key: "id_prefix", label: "ID prefix", placeholder: "MCQ" },
+            { key: "start_number", label: "Start number", placeholder: "1", type: "number" },
+          ].map(({ key, label, placeholder, type }) => (
+            <label key={key} className="flex flex-col gap-1.5">
+              <span className="label-caps">{label}</span>
+              <input
+                value={settings[key]}
+                type={type || "text"}
+                placeholder={placeholder}
+                onChange={e => setSettings(s => ({
+                  ...s,
+                  [key]: type === "number" ? (e.target.value === "" ? "" : Number(e.target.value)) : e.target.value,
+                }))}
+              />
+            </label>
+          ))}
+        </div>
+      </details>
+
+      <button type="button" onClick={extract} disabled={!file || running} className="btn-primary mb-4">
+        {running ? <><Spinner /> Extracting…</> : "Extract questions"}
+      </button>
+
+      {logs.length > 0 && (
+        <div ref={logsRef} className="panel-inset px-4 py-3 max-h-36 overflow-y-auto text-xs text-muted space-y-1.5 font-mono">
+          {logs.map((l, i) => (
+            <div key={i} className={`flex gap-2 ${l.ok ? "text-success" : ""}`} style={{ animation: "fade-up 0.2s ease" }}>
+              <span className="text-subtle shrink-0">·</span>
+              <span>{l.msg}</span>
+            </div>
+          ))}
+          {running && (
+            <div className="flex gap-2 text-subtle">
+              <Spinner size={10} />
+              <span>Processing…</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ─── Edit Drawer ─────────────────────────────────────────────────────────── */
+function EditDrawer({ question, onSave, onClose }) {
+  const [form, setForm] = useState(() => JSON.parse(JSON.stringify(question)));
+
+  const set = (key, val) => setForm(f => ({ ...f, [key]: val }));
+
+  const handleSave = () => {
+    onSave(form);
+    toast.success("Question updated");
+    onClose();
+  };
+
+  const Field = ({ label, fieldKey, multiline, rows = 3 }) => (
+    <label className="flex flex-col gap-1.5">
+      <span className="label-caps">{label}</span>
+      {multiline
+        ? <textarea rows={rows} value={form[fieldKey] || ""} onChange={e => set(fieldKey, e.target.value)} className="resize-y leading-relaxed" />
+        : <input value={form[fieldKey] || ""} onChange={e => set(fieldKey, e.target.value)} />}
+    </label>
+  );
 
   return (
     <>
-      <style>{css}</style>
-      {/* Header */}
-      <header style={{borderBottom:"1px solid var(--border)",background:"var(--surface)",padding:"11px 22px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
-        <div style={{display:"flex",alignItems:"center",gap:9}}>
-          <div style={{width:28,height:28,borderRadius:5,border:"1px solid var(--accent-dim)",background:"var(--accent-g)",display:"flex",alignItems:"center",justifyContent:"center",fontSize:14}}>⚡</div>
+      <div onClick={onClose} className="fixed inset-0 z-[99] bg-black/60 backdrop-blur-sm" style={{ animation: "overlay-in 0.2s ease" }} />
+      <div
+        className="fixed top-0 right-0 bottom-0 z-[100] w-full max-w-lg flex flex-col bg-surface border-l border-[var(--color-border)] shadow-2xl"
+        style={{ animation: "drawer-in 0.25s ease" }}
+      >
+        <div className="shrink-0 px-5 py-4 border-b border-[var(--color-border)] flex justify-between items-center">
           <div>
-            <div style={{fontWeight:800,fontSize:15,letterSpacing:"-.03em"}}>MCQ Extractor</div>
-            <div style={{fontSize:9,color:"var(--dim)",fontFamily:"var(--mono)"}}>Files API · gpt-4o-mini · saves JSON to ./output/</div>
+            <h2 className="text-sm font-semibold text-fg">Edit question</h2>
+            <p className="text-xs text-subtle mt-0.5 font-mono">{form._id}</p>
+          </div>
+          <button type="button" onClick={onClose} className="btn-ghost text-lg leading-none px-2">×</button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto px-5 py-5 flex flex-col gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Subject" fieldKey="subject" />
+            <Field label="Chapter" fieldKey="chapter" />
+            <Field label="Topic" fieldKey="topic" />
+            <Field label="Category" fieldKey="category" />
+            <Field label="Year" fieldKey="year" />
+            <label className="flex flex-col gap-1.5">
+              <span className="label-caps">Difficulty</span>
+              <select value={form.difficulty || "medium"} onChange={e => set("difficulty", e.target.value)}>
+                <option value="easy">Easy</option>
+                <option value="medium">Medium</option>
+                <option value="hard">Hard</option>
+              </select>
+            </label>
+          </div>
+          <Field label="Original (PDF)" fieldKey="original_question" multiline rows={4} />
+          <Field label="Rewritten" fieldKey="question" multiline rows={4} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Field label="Option A" fieldKey="options_A" multiline rows={2} />
+            <Field label="Option B" fieldKey="options_B" multiline rows={2} />
+            <Field label="Option C" fieldKey="options_C" multiline rows={2} />
+            <Field label="Option D" fieldKey="options_D" multiline rows={2} />
+          </div>
+          <label className="flex flex-col gap-1.5">
+            <span className="label-caps">Correct option</span>
+            <select value={form.correct_option || "A"} onChange={e => set("correct_option", e.target.value)}>
+              {["A", "B", "C", "D"].map(o => <option key={o} value={o}>{o}</option>)}
+            </select>
+          </label>
+          <Field label="Solution" fieldKey="solution" multiline rows={6} />
+          <Field label="Direction HTML" fieldKey="directionHTML" multiline rows={3} />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="ID" fieldKey="_id" />
+            <label className="flex flex-col gap-1.5">
+              <span className="label-caps">Has image</span>
+              <select value={form.has_image ? "true" : "false"} onChange={e => set("has_image", e.target.value === "true")}>
+                <option value="false">No</option>
+                <option value="true">Yes</option>
+              </select>
+            </label>
           </div>
         </div>
-        <div style={{display:"flex",gap:4}}>
-          <Tag label="Files API" color="accent"/>
-          <Tag label="$0.15/M in" color="dim"/>
-          <Tag label="$0.60/M out" color="dim"/>
-          <Tag label="SVG+{{IMAGE}}" color="amber"/>
+
+        <div className="shrink-0 px-5 py-4 border-t border-[var(--color-border)] flex gap-2">
+          <button type="button" onClick={handleSave} className="btn-primary flex-1 !w-auto">Save</button>
+          <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
         </div>
-      </header>
+      </div>
+    </>
+  );
+}
 
-      <div style={{display:"grid",gridTemplateColumns:mcqs.length>0?"340px 1fr":"1fr",height:"calc(100vh - 51px)"}}>
+/* ─── Question block (original + rewritten) ─────────────────────────────────── */
+function QuestionBlock({ label, sublabel, text }) {
+  if (!text) return null;
+  return (
+    <section className="panel-inset p-4 sm:p-5">
+      <div className="flex items-baseline justify-between gap-2 mb-3">
+        <span className="label-caps">{label}</span>
+        {sublabel && <span className="text-[10px] text-subtle">{sublabel}</span>}
+      </div>
+      <div className="text-sm sm:text-[15px] font-medium leading-relaxed text-fg/95">
+        <QText text={text} />
+      </div>
+    </section>
+  );
+}
 
-        {/* ── LEFT ── */}
-        <div style={{borderRight:mcqs.length>0?"1px solid var(--border)":"none",display:"flex",flexDirection:"column",overflow:"hidden"}}>
-          <div style={{padding:16}}>
-            {/* Drop zone */}
-            <div onDragOver={e=>{e.preventDefault();setDrag(true)}} onDragLeave={()=>setDrag(false)} onDrop={onDrop}
-              onClick={()=>!running&&inputRef.current.click()}
-              style={{border:`2px dashed ${drag?"var(--accent)":file?"var(--accent-dim)":"var(--border-hi)"}`,borderRadius:9,padding:"20px 14px",textAlign:"center",cursor:running?"not-allowed":"pointer",background:drag?"var(--accent-g)":"var(--surface)",transition:"all .15s",animation:running?"blink 2s ease infinite":"none"}}>
-              <input ref={inputRef} type="file" accept=".pdf" hidden onChange={e=>e.target.files[0]&&reset(e.target.files[0])}/>
-              <div style={{fontSize:24,marginBottom:4}}>{file?"📄":"📂"}</div>
-              {file
-                ? <><div style={{fontWeight:700,fontSize:12,color:"var(--accent)"}}>{file.name}</div><div style={{fontSize:10,fontFamily:"var(--mono)",color:"var(--dim)",marginTop:2}}>{(file.size/1024).toFixed(0)} KB</div></>
-                : <><div style={{fontWeight:600,fontSize:12}}>Drop PDF here</div><div style={{fontSize:10,color:"var(--dim)",marginTop:2}}>or click to browse · max 50 MB</div></>
-              }
-            </div>
+/* ─── Question Card View ─────────────────────────────────────────────────── */
+function QuestionCard({ question, index, total, onPrev, onNext, onEdit, onDelete }) {
+  const cardRef = useRef();
+  useLayoutEffect(() => { typesetMath(); }, [question]);
 
-            {/* Button */}
-            <button onClick={extract} disabled={!file||running} style={{width:"100%",marginTop:8,padding:"10px 0",borderRadius:7,border:"none",cursor:file&&!running?"pointer":"not-allowed",fontFamily:"var(--sans)",fontWeight:700,fontSize:12,background:file&&!running?"linear-gradient(135deg,#5b8dff,#3660d8)":"var(--border)",color:file&&!running?"#fff":"var(--dim)",display:"flex",alignItems:"center",justifyContent:"center",gap:6}}>
-              {running?<><Spin/>Extracting...</>:"⚡ Extract MCQs"}
-            </button>
+  const q = question;
+  const options = [
+    { key: "A", text: q.options_A },
+    { key: "B", text: q.options_B },
+    { key: "C", text: q.options_C },
+    { key: "D", text: q.options_D },
+  ].filter(o => o.text);
 
-            {/* How it works */}
-            <div style={{marginTop:7,padding:"8px 10px",borderRadius:6,background:"var(--raised)",border:"1px solid var(--border)",fontSize:9,fontFamily:"var(--mono)",color:"var(--dim)",lineHeight:1.9}}>
-              PDF → Files API (file_id) → gpt-4o-mini<br/>
-              model sees: text + page images<br/>
-              JSON saved → <span style={{color:"var(--green)"}}>./output/&lt;name&gt;_&lt;ts&gt;.json</span><br/>
-              download via <span style={{color:"var(--accent)"}}>/api/download/:id</span>
-            </div>
+  const hasOriginal = Boolean(q.original_question?.trim());
+  const correctKey = (q.correct_option || "A").toUpperCase().charAt(0);
+  const metaLine = [q.subject, q.chapter, q.topic].filter(Boolean).join(" · ");
+
+  return (
+    <div ref={cardRef} className="flex flex-col h-full overflow-hidden" style={{ animation: "slide-in 0.3s ease" }}>
+      <div className="shrink-0 px-4 sm:px-8 py-4 border-b border-[var(--color-border)] flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-subtle font-mono mb-1">
+            {String(index + 1).padStart(2, "0")} / {String(total).padStart(2, "0")}
+            <span className="mx-2 text-subtle/50">·</span>
+            {q._id}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base sm:text-lg font-semibold tracking-tight text-fg">Question</h2>
+            <Chip label={q.difficulty || "medium"} />
+            {q.category && <Chip label={q.category} />}
+            {q.has_image && <Chip label="Image" />}
           </div>
+          {metaLine && <p className="text-xs text-muted mt-1 truncate">{metaLine}</p>}
+        </div>
+        <div className="flex gap-1 shrink-0">
+          <IconBtn label="Edit" onClick={onEdit} />
+          <IconBtn label="Delete" onClick={onDelete} danger />
+        </div>
+      </div>
 
-          {/* Logs */}
-          {logs.length>0&&(
-            <div style={{margin:"0 16px 9px",padding:"8px 10px",borderRadius:7,background:"var(--raised)",border:"1px solid var(--border)",maxHeight:130,overflowY:"auto",fontSize:10,fontFamily:"var(--mono)",lineHeight:1.9}}>
-              {logs.map((l,i)=><div key={i} style={{color:l.startsWith("✓")?"var(--green)":l.startsWith("⚠")?"var(--amber)":"var(--mid)",display:"flex",gap:5,animation:"fadeUp .2s ease"}}><span style={{color:"var(--dim)"}}>›</span>{l}</div>)}
-            </div>
+      <div className="flex-1 overflow-y-auto px-4 sm:px-8 py-6 sm:py-8">
+        <div className="max-w-2xl mx-auto space-y-6">
+          {q.year && <p className="text-xs text-muted">{q.year}</p>}
+
+          {q.directionHTML && (
+            <div className="direction-table panel-inset overflow-hidden" dangerouslySetInnerHTML={{ __html: q.directionHTML }} />
           )}
 
-          {/* Error */}
-          {err&&<div style={{margin:"0 16px 9px",padding:"9px 11px",borderRadius:7,background:"rgba(255,85,102,.07)",border:"1px solid rgba(255,85,102,.25)",color:"var(--red)",fontSize:11,fontFamily:"var(--mono)"}}>⚠ {err}</div>}
+          <div className="space-y-4">
+            <QuestionBlock
+              label="From PDF"
+              sublabel={hasOriginal ? null : "Re-extract to capture"}
+              text={hasOriginal ? q.original_question : "Original text not available."}
+            />
+            <QuestionBlock label="Rewritten" sublabel="For publication" text={q.question} />
+          </div>
 
-          {/* ── OUTPUT BANNER — shown after extraction ── */}
-          {meta&&(
-            <OutputBanner
-              outputPath={meta.outputPath}
-              downloadUrl={meta.downloadUrl}
-              outputId={meta.outputId}
-              totalMCQs={meta.total_mcqs}
+          <div>
+            <p className="label-caps mb-3">Options</p>
+            <div className="space-y-2">
+              {options.map(({ key, text }) => {
+                const isCorrect = key === correctKey;
+                return (
+                  <div key={key} className={isCorrect ? "option-row option-row-correct" : "option-row"}>
+                    <span className={`w-7 h-7 shrink-0 flex items-center justify-center rounded-md text-xs font-semibold ${
+                      isCorrect ? "bg-success/20 text-success" : "bg-white/[0.04] text-muted"
+                    }`}>
+                      {key}
+                    </span>
+                    <span className={`text-sm leading-relaxed flex-1 pt-0.5 ${isCorrect ? "text-fg" : "text-muted"}`}>
+                      {text}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {q.solution ? (
+            <section>
+              <p className="label-caps mb-3">Solution</p>
+              <div className="panel-inset p-4 sm:p-5">
+                <HtmlRender html={q.solution} className="solution-render" />
+              </div>
+            </section>
+          ) : (
+            <p className="text-xs text-subtle text-center py-6">No solution</p>
+          )}
+        </div>
+      </div>
+
+      <div className="shrink-0 px-4 sm:px-8 py-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3 bg-surface/50">
+        <button type="button" onClick={onPrev} disabled={index === 0} className="btn-secondary">
+          Previous
+        </button>
+        <div className="flex items-center gap-2 text-xs text-subtle font-mono">
+          <input
+            type="number"
+            min={1}
+            max={total}
+            defaultValue={index + 1}
+            key={index}
+            onKeyDown={e => {
+              if (e.key === "Enter") {
+                const v = parseInt(e.target.value, 10);
+                if (v >= 1 && v <= total) {
+                  const diff = v - 1 - index;
+                  if (diff > 0) for (let i = 0; i < diff; i++) onNext();
+                  else for (let i = 0; i < -diff; i++) onPrev();
+                }
+              }
+            }}
+            className="!w-11 !py-1.5 !text-center !text-xs"
+          />
+          <span>/ {total}</span>
+        </div>
+        <button type="button" onClick={onNext} disabled={index === total - 1} className="btn-secondary">
+          Next
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ─── Questions Sidebar ───────────────────────────────────────────────────── */
+function Sidebar({ mcqs, currentIndex, onSelect, meta, extracting }) {
+  const [search, setSearch] = useState("");
+  const filtered = mcqs.map((q, i) => ({ q, i })).filter(({ q }) => {
+    if (!search) return true;
+    const s = search.toLowerCase();
+    return (
+      q.question?.toLowerCase().includes(s) ||
+      q.original_question?.toLowerCase().includes(s) ||
+      q._id?.toLowerCase().includes(s) ||
+      q.topic?.toLowerCase().includes(s)
+    );
+  });
+
+  return (
+    <div className="flex flex-col h-full overflow-hidden bg-surface">
+      <div className="shrink-0 p-4 border-b border-[var(--color-border)]">
+        {extracting && (
+          <div className="flex items-center gap-2 mb-3 text-xs text-muted">
+            <Spinner size={12} />
+            <span>Extracting…</span>
+          </div>
+        )}
+        <p className="text-2xl font-semibold tracking-tight text-fg tabular-nums mb-3">
+          {meta?.total_mcqs || mcqs.length}
+        </p>
+        <div className="flex gap-4 text-[10px] text-subtle uppercase tracking-wider mb-4">
+          <span>{meta?.with_images ?? 0} images</span>
+          {meta?.cost && <span>${meta.cost.usd}</span>}
+        </div>
+        <input
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          placeholder="Search…"
+          className="!text-sm"
+        />
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-2 py-2">
+        {filtered.map(({ q, i }) => {
+          const active = i === currentIndex;
+          return (
+            <button
+              key={q._id || i}
+              type="button"
+              onClick={() => onSelect(i)}
+              className={`nav-item w-full text-left mb-0.5 ${active ? "nav-item-active" : "nav-item-idle"}`}
+            >
+              <span className="text-[10px] font-mono text-subtle block mb-1">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <span className={`text-xs leading-snug line-clamp-2 block ${active ? "text-fg" : "text-muted"}`}>
+                {stripHtml(q.question || q.original_question).substring(0, 90)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ─── Header ──────────────────────────────────────────────────────────────── */
+function Header({ mcqs, meta, onReset, onLoadOutput, extracting }) {
+  const fileRef = useRef();
+
+  const copyJSON = () => {
+    const output = { meta: meta || { total_mcqs: mcqs.length, generated_at: new Date().toISOString() }, mcqs };
+    navigator.clipboard.writeText(JSON.stringify(output, null, 2));
+    toast.success("Full JSON copied to clipboard");
+  };
+
+  const downloadJSON = () => {
+    const output = { meta: meta || { total_mcqs: mcqs.length, generated_at: new Date().toISOString() }, mcqs };
+    const blob = new Blob([JSON.stringify(output, null, 2)], { type: "application/json" });
+    const url  = URL.createObjectURL(blob);
+    const a    = document.createElement("a");
+    a.href = url; a.download = `mcqs_${Date.now()}.json`; a.click();
+    URL.revokeObjectURL(url);
+    toast.success("JSON downloaded");
+  };
+
+  const loadFile = e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = ev => {
+      try {
+        const data = JSON.parse(ev.target.result);
+        onLoadOutput(data);
+        const { mcqs: loaded } = parseExtractPayload(data);
+        toast.success(`Loaded ${loaded.length} MCQs`);
+      } catch {
+        toast.error("Invalid JSON file");
+      }
+    };
+    reader.readAsText(f);
+    e.target.value = "";
+  };
+
+  return (
+    <header className="shrink-0 h-14 px-4 sm:px-6 flex items-center justify-between border-b border-[var(--color-border)] bg-surface/80 backdrop-blur-md">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="w-8 h-8 rounded-full bg-fg flex items-center justify-center shrink-0">
+          <span className="text-bg text-xs font-bold">M</span>
+        </div>
+        <div className="min-w-0">
+          <h1 className="text-sm font-semibold tracking-tight text-fg truncate">MCQ Extractor</h1>
+          <p className="text-[11px] text-subtle truncate">
+            {extracting ? "Extracting…" : "PDF → structured questions"}
+          </p>
+        </div>
+      </div>
+
+      <nav className="flex items-center gap-0.5 shrink-0">
+        <input ref={fileRef} type="file" accept=".json" hidden onChange={loadFile} />
+        <IconBtn label="Import" onClick={() => fileRef.current.click()} />
+        {mcqs.length > 0 && (
+          <>
+            <IconBtn label="Copy" onClick={copyJSON} />
+            <IconBtn label="Export" onClick={downloadJSON} />
+            <IconBtn label="Reset" onClick={onReset} danger />
+          </>
+        )}
+      </nav>
+    </header>
+  );
+}
+
+/* ─── Root App ────────────────────────────────────────────────────────────── */
+export default function App() {
+  useMathJax();
+
+  const [mcqs,    setMcqs]    = useState([]);
+  const [meta,    setMeta]    = useState(null);
+  const [idx,     setIdx]     = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [extracting, setExtracting] = useState(false);
+  const [showUpload, setShowUpload] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (!mcqs.length) { if (idx !== 0) setIdx(0); return; }
+    if (idx >= mcqs.length) setIdx(mcqs.length - 1);
+  }, [mcqs.length, idx]);
+
+  const handleChunk = chunk => {
+    setMcqs(prev => mergeMcqLists(prev, chunk));
+    setShowUpload(false);
+    setSidebarOpen(false);
+  };
+
+  const handleExtractStart = () => {
+    setExtracting(true);
+    setMcqs([]);
+    setMeta(null);
+    setIdx(0);
+    setShowUpload(true);
+  };
+
+  const handleDone = data => {
+    const { mcqs: list, meta } = parseExtractPayload(data);
+    setExtracting(false);
+    setMcqs(prev => (list.length ? list : prev));
+    setMeta(meta ?? (data.total_mcqs ? data : null));
+    setShowUpload(false);
+    const count = list.length || data.total_mcqs || 0;
+    if (!count) toast.error("No MCQs found in extraction result");
+  };
+
+  const handleLoadOutput = data => {
+    const { mcqs: list, meta } = parseExtractPayload(data);
+    setMcqs(list);
+    setMeta(meta);
+    setIdx(0);
+    setExtracting(false);
+    setShowUpload(false);
+  };
+
+  const handleSave = updated => {
+    setMcqs(prev => prev.map((q, i) => i === idx ? updated : q));
+  };
+
+  const handleDelete = () => {
+    if (mcqs.length === 1) { setMcqs([]); setShowUpload(true); toast.success("Question removed"); return; }
+    toast((t) => (
+      <span className="text-xs flex items-center gap-2">
+        Remove this question?
+        <button
+          type="button"
+          onClick={() => {
+            setMcqs(prev => prev.filter((_, i) => i !== idx));
+            setIdx(prev => Math.min(prev, mcqs.length - 2));
+            toast.dismiss(t.id);
+            toast.success("Removed");
+          }}
+          className="px-2 py-1 rounded bg-danger/90 text-fg text-[11px] font-medium"
+        >
+          Yes
+        </button>
+        <button type="button" onClick={() => toast.dismiss(t.id)} className="btn-ghost !px-2 !py-1 text-[11px]">
+          Cancel
+        </button>
+      </span>
+    ), { duration: 6000 });
+  };
+
+  const currentQ = mcqs[idx];
+
+  return (
+    <>
+      <Toaster
+        position="bottom-center"
+        toastOptions={{
+          className: "!bg-surface-2 !border !border-[var(--color-border)] !text-fg !text-xs !rounded-lg !shadow-xl !px-4 !py-3",
+          success: { iconTheme: { primary: "#34d399", secondary: "#18181b" } },
+          error: { iconTheme: { primary: "#f87171", secondary: "#18181b" } },
+        }}
+      />
+
+      <div className="flex flex-col h-dvh max-h-dvh overflow-hidden">
+        <Header
+          mcqs={mcqs}
+          meta={meta}
+          extracting={extracting}
+          onReset={() => {
+            setMcqs([]); setMeta(null); setIdx(0); setExtracting(false);
+            setShowUpload(true);
+          }}
+          onLoadOutput={handleLoadOutput}
+        />
+
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-6 py-2.5 border-b border-[var(--color-border)]">
+          <div className="flex items-center gap-2 min-w-0">
+            {mcqs.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(o => !o)}
+                className="md:hidden btn-secondary !py-1.5"
+              >
+                List · {mcqs.length}
+              </button>
+            )}
+            <span className="text-xs text-muted hidden sm:inline truncate">
+              {extracting ? "Streaming…" : mcqs.length ? `${mcqs.length} loaded` : "Ready"}
+            </span>
+          </div>
+          <button type="button" onClick={() => setShowUpload(u => !u)} className="btn-ghost text-xs">
+            {showUpload ? "Close" : "New PDF"}
+          </button>
+        </div>
+
+        <div className="flex flex-1 min-h-0 relative">
+          {/* Mobile sidebar overlay */}
+          {sidebarOpen && mcqs.length > 0 && (
+            <button
+              type="button"
+              aria-label="Close list"
+              className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-sm"
+              onClick={() => setSidebarOpen(false)}
             />
           )}
 
-          {/* Cost + subject stats */}
-          {meta&&(
-            <div style={{margin:"0 16px 9px",padding:"11px 12px",borderRadius:7,background:"var(--green-bg)",border:"1px solid rgba(39,201,143,.18)"}}>
-              <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:"4px 12px",marginBottom:8}}>
-                {[["MCQs",meta.total_mcqs],["With image",meta.with_images],["In tokens",meta.tokens?.input?.toLocaleString()],["Out tokens",meta.tokens?.output?.toLocaleString()],["USD",`$${meta.cost?.usd}`],["INR",`₹${meta.cost?.inr}`]].map(([k,v])=>(
-                  <div key={k}><div style={{fontSize:8,color:"var(--dim)",fontFamily:"var(--mono)",letterSpacing:".06em"}}>{k}</div><div style={{fontSize:12,fontWeight:700,fontFamily:"var(--mono)"}}>{v}</div></div>
-                ))}
-              </div>
-              <div style={{display:"flex",gap:3,flexWrap:"wrap"}}>
-                {subjects.map(s=><Tag key={s} label={`${s} ${meta.by_subject[s]}`} color={subC(s)} sm/>)}
-              </div>
-            </div>
+          {/* Sidebar */}
+          {mcqs.length > 0 && (
+            <aside
+              className={`
+                z-50 md:z-auto shrink-0 w-[min(260px,88vw)] border-r border-[var(--color-border)] overflow-hidden
+                md:relative md:translate-x-0
+                fixed inset-y-0 left-0 transition-transform duration-200
+                ${sidebarOpen ? "translate-x-0" : "-translate-x-full md:translate-x-0"}
+              `}
+            >
+              <Sidebar
+                mcqs={mcqs}
+                currentIndex={idx}
+                onSelect={i => { setIdx(i); setSidebarOpen(false); }}
+                meta={meta}
+                extracting={extracting}
+              />
+            </aside>
           )}
 
-          {/* Subject filter */}
-          {mcqs.length>0&&(
-            <div style={{flex:1,overflow:"hidden",display:"flex",flexDirection:"column"}}>
-              <div style={{padding:"0 16px 5px",display:"flex",gap:3,flexWrap:"wrap"}}>
-                {["ALL",...subjects].map(s=>(
-                  <button key={s} onClick={()=>{setFilter(s);setSelIdx(null);}} style={{padding:"2px 7px",borderRadius:4,border:"none",cursor:"pointer",fontFamily:"var(--mono)",fontSize:9,fontWeight:600,background:filter===s?"var(--accent-dim)":"var(--border)",color:filter===s?"var(--accent)":"var(--dim)"}}>
-                    {s}{s!=="ALL"&&` ${meta?.by_subject?.[s]}`}
-                  </button>
-                ))}
-              </div>
-              <div style={{padding:"0 16px 5px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-                <span style={{fontSize:9,fontFamily:"var(--mono)",color:"var(--dim)"}}>{filtered.length} questions</span>
-                <a href={`${BASE}${meta?.downloadUrl}`} download style={{fontSize:9,fontFamily:"var(--mono)",color:"var(--accent)",textDecoration:"none",border:"1px solid var(--accent-dim)",padding:"2px 7px",borderRadius:4,background:"var(--accent-g)"}}>↓ download all</a>
-              </div>
-              <div style={{flex:1,overflowY:"auto",padding:"0 16px 16px"}}>
-                {filtered.map((q,i)=>{
-                  const ri=mcqs.indexOf(q);
-                  return(
-                    <div key={ri} onClick={()=>setSelIdx(ri===selIdx?null:ri)}
-                      style={{padding:"7px 9px",borderRadius:6,marginBottom:4,cursor:"pointer",border:`1px solid ${selIdx===ri?"var(--accent-dim)":"var(--border)"}`,background:selIdx===ri?"var(--accent-g)":"var(--surface)",transition:"all .12s",animation:"fadeUp .2s ease both",animationDelay:`${Math.min(i*.012,.3)}s`}}>
-                      <div style={{display:"flex",justifyContent:"space-between",gap:4,marginBottom:3}}>
-                        <span style={{fontSize:9,fontFamily:"var(--mono)",color:"var(--dim)",flexShrink:0}}>#{String(ri+1).padStart(3,"0")}</span>
-                        <div style={{display:"flex",gap:2}}>{q.has_image&&<Tag label="🖼" color="amber" sm/>}<Tag label={q.subject||"Other"} color={subC(q.subject)} sm/><Tag label={q.type||"simple"} color={typC(q.type)} sm/></div>
-                      </div>
-                      <QText text={q.question} style={{fontSize:11,lineHeight:1.5,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical"}}/>
-                      {q.source&&<div style={{marginTop:2,fontSize:8,fontFamily:"var(--mono)",color:"var(--dim)"}}>[{q.source}]</div>}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Previously saved outputs */}
-          {!running && <SavedOutputs />}
-        </div>
-
-        {/* ── RIGHT ── */}
-        {mcqs.length>0&&(
-          <div style={{overflow:"auto",padding:26}}>
-            {sel?(
-              <div style={{maxWidth:680,animation:"fadeUp .2s ease"}}>
-                <div style={{display:"flex",gap:5,flexWrap:"wrap",marginBottom:16}}>
-                  <span style={{fontSize:10,fontFamily:"var(--mono)",color:"var(--dim)"}}>#{String(selIdx+1).padStart(3,"0")}</span>
-                  <Tag label={sel.subject||"Other"} color={subC(sel.subject)}/>
-                  <Tag label={sel.type||"simple"} color={typC(sel.type)}/>
-                  {sel.has_image&&<Tag label="has image" color="amber"/>}
-                  {sel.source&&<Tag label={sel.source} color="dim"/>}
-                </div>
-                <div style={{fontSize:15,fontWeight:600,lineHeight:1.75,marginBottom:8}}><QText text={sel.question}/></div>
-                {sel.has_image&&<ImgContent content={sel.image_content}/>}
-                <div style={{display:"flex",flexDirection:"column",gap:7,margin:"18px 0 22px"}}>
-                  {Object.entries(sel.options||{}).map(([k,v])=>{
-                    const ok=k===sel.correct;
-                    return(
-                      <div key={k} style={{padding:"9px 12px",borderRadius:8,display:"flex",gap:9,alignItems:"flex-start",border:`1px solid ${ok?"rgba(39,201,143,.35)":"var(--border)"}`,background:ok?"var(--green-bg)":"var(--surface)"}}>
-                        <span style={{width:19,height:19,borderRadius:4,flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:9,fontWeight:700,fontFamily:"var(--mono)",background:ok?"rgba(39,201,143,.2)":"var(--border)",color:ok?"var(--green)":"var(--mid)",border:ok?"1px solid rgba(39,201,143,.4)":"none"}}>{k.toUpperCase()}</span>
-                        <span style={{fontSize:12.5,lineHeight:1.65,flex:1,color:ok?"var(--text)":"var(--mid)"}}><QText text={v}/></span>
-                        {ok&&<span style={{color:"var(--green)",fontSize:10,flexShrink:0,marginTop:1}}>✓</span>}
-                      </div>
-                    );
-                  })}
-                </div>
-                <details style={{borderRadius:8,overflow:"hidden",border:"1px solid var(--border)"}}>
-                  <summary style={{padding:"7px 12px",background:"var(--raised)",cursor:"pointer",fontSize:10,fontFamily:"var(--mono)",color:"var(--dim)",letterSpacing:".06em",display:"flex",justifyContent:"space-between"}}>
-                    <span>RAW JSON</span>
-                    <span style={{color:"var(--accent)",cursor:"pointer"}} onClick={e=>{e.preventDefault();navigator.clipboard.writeText(JSON.stringify(sel,null,2));}}>copy</span>
-                  </summary>
-                  <pre style={{padding:12,margin:0,background:"#060710",fontFamily:"var(--mono)",fontSize:10,lineHeight:1.75,color:"var(--mid)",overflowX:"auto",maxHeight:360}}>{JSON.stringify(sel,null,2)}</pre>
-                </details>
-              </div>
-            ):(
-              <div style={{height:"100%",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",color:"var(--dim)",gap:10}}>
-                <div style={{fontSize:32}}>←</div>
-                <div style={{fontFamily:"var(--mono)",fontSize:12}}>Select a question to inspect</div>
-                <div style={{fontSize:11,color:"var(--dim)"}}>{mcqs.length} total · {meta?.with_images||0} with images</div>
-                {meta?.downloadUrl&&(
-                  <a href={`${BASE}${meta.downloadUrl}`} download style={{marginTop:8,padding:"8px 16px",borderRadius:7,textDecoration:"none",background:"var(--green)",color:"#000",fontFamily:"var(--mono)",fontSize:11,fontWeight:600,display:"flex",alignItems:"center",gap:6}}>
-                    ↓ Download full JSON ({mcqs.length} MCQs)
-                  </a>
-                )}
+          {/* Main column */}
+          <main className="flex flex-1 flex-col min-w-0 min-h-0">
+            {showUpload && (
+              <div className="shrink-0 border-b border-[var(--color-border)] max-h-[42vh] overflow-y-auto">
+                <ExtractPanel
+                  onStart={handleExtractStart}
+                  onChunk={handleChunk}
+                  onDone={handleDone}
+                  onFinish={() => setExtracting(false)}
+                />
               </div>
             )}
-          </div>
-        )}
 
-        {/* Empty state */}
-        {mcqs.length===0&&!running&&(
-          <div style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:48,gap:14,color:"var(--dim)"}}>
-            <div style={{fontSize:42}}>📋</div>
-            <div style={{fontWeight:800,fontSize:19,color:"var(--mid)"}}>Drop a PDF to extract MCQs</div>
-            <div style={{fontSize:11,fontFamily:"var(--mono)",textAlign:"center",lineHeight:2}}>
-              JSON saved to <span style={{color:"var(--green)"}}>./output/</span> on the server<br/>
-              Download via browser or <span style={{color:"var(--accent)"}}>GET /api/download/:id</span><br/>
-              Works for GS + STEM · SVG diagrams · {'{{IMAGE}}'} placeholders
-            </div>
-            <div style={{display:"flex",gap:4,flexWrap:"wrap",justifyContent:"center"}}>
-              {["Physics","Chemistry","Maths","Biology","History","Polity","GS"].map(s=><Tag key={s} label={s} color={subC(s)}/>)}
-            </div>
-          </div>
-        )}
+            {extracting && !mcqs.length && (
+              <div className="flex-1 flex flex-col items-center justify-center gap-4 p-8 text-muted text-sm">
+                <Spinner size={28} />
+                <p>Preparing first questions…</p>
+              </div>
+            )}
+
+            {!extracting && !mcqs.length && !showUpload && (
+              <div className="flex-1 flex items-center justify-center p-8 text-subtle text-sm text-center max-w-xs">
+                Import a JSON file or upload a PDF to get started
+              </div>
+            )}
+
+            {mcqs.length > 0 && currentQ && (
+              <div className="flex-1 min-h-0 overflow-hidden">
+                <QuestionCard
+                  question={currentQ}
+                  index={idx}
+                  total={mcqs.length}
+                  onPrev={() => setIdx(i => Math.max(0, i - 1))}
+                  onNext={() => setIdx(i => Math.min(mcqs.length - 1, i + 1))}
+                  onEdit={() => setEditing(true)}
+                  onDelete={handleDelete}
+                />
+              </div>
+            )}
+          </main>
+        </div>
       </div>
+
+      {/* Edit drawer */}
+      {editing && currentQ && (
+        <EditDrawer
+          question={currentQ}
+          onSave={handleSave}
+          onClose={() => setEditing(false)}
+        />
+      )}
     </>
   );
 }

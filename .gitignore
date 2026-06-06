@@ -5,5 +5,7 @@ node_modules/
 *.log
 .DS_Store
 dist/
-client/dist/
+client/
 coverage/
+uploads/
+src/output/*.json
